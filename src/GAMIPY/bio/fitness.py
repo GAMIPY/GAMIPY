@@ -8,7 +8,7 @@ import pandas as pd
 from GAMIPY.bio.column_statistics import CategoricalCentralTendency, ColumnStatisticsProvider, NumericalCentralTendency
 from GAMIPY.bio.distance import CosineDistance, DistanceMetric, ProcrustesDistance
 from GAMIPY.bio.encoding import CategoricalEncoder
-from GAMIPY.bio.moments import Moments
+from GAMIPY.bio.moments import Moments, frame_skew
 from GAMIPY.data.data import Data
 from GAMIPY.parallel import map_chunks, thread_count
 from GAMIPY.population.individual import Individual
@@ -497,7 +497,7 @@ class Fitness:
         return {
             'mean': frame.mean(),
             'std': frame.std().replace(0, np.nan),
-            'skew': frame.skew(),
+            'skew': frame_skew(frame),
             'corr': frame.corr(),
         }
 
@@ -510,7 +510,7 @@ class Fitness:
         out, like in ``_calculate_score``.
         """
         mean_gap = ((frame.mean() - reference['mean']).abs() / reference['std']).to_numpy(dtype=float)
-        skew_gap = (frame.skew() - reference['skew']).abs().to_numpy(dtype=float)
+        skew_gap = (frame_skew(frame) - reference['skew']).abs().to_numpy(dtype=float)
         corr_gap = (frame.corr() - reference['corr']).abs().to_numpy(dtype=float)
         if corr_gap.size:
             corr_gap = corr_gap[~np.eye(corr_gap.shape[0], dtype=bool)]
@@ -555,7 +555,7 @@ class Fitness:
         """
 
         data_frame = data.to_dataframe
-        return np.array(data_frame.skew())
+        return np.array(frame_skew(data_frame))
 
     def mean_score(self, data: Data) -> list[Any]:
         """

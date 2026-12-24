@@ -208,7 +208,8 @@ class TestMoments(unittest.TestCase):
         for i in range(3):
             frame = pd.DataFrame(np.vstack([prefix, own[i]]))
             np.testing.assert_allclose(combined.mean[i], frame.mean(), rtol=1e-12)
-            np.testing.assert_allclose(combined.skew()[i], frame.skew(), rtol=1e-9, atol=1e-9)
+            expected_skew = frame.skew().fillna(0.0)  # constant column: 0 (pandas >= 3 gives NaN)
+            np.testing.assert_allclose(combined.skew()[i], expected_skew, rtol=1e-9, atol=1e-9)
             np.testing.assert_allclose(combined.cov()[i], frame.cov(), rtol=1e-9, atol=1e-9)
             np.testing.assert_allclose(combined.corr()[i], frame.corr(), rtol=1e-9, atol=1e-9, equal_nan=True)
 

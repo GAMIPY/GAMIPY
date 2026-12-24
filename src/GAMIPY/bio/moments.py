@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 
 # pandas treats sums of squared / cubed deviations below this as rounding
 # noise (0) when computing skewness; used for correlations too, so a
@@ -32,6 +33,13 @@ import numpy.typing as npt
 ZERO_TOLERANCE = 1e-14
 
 FloatArray = npt.NDArray[np.float64]
+
+
+def frame_skew(frame: pd.DataFrame) -> pd.Series[float]:
+    """``frame.skew()`` with 0 for a constant column of 3 or more values, as in ``Moments.skew``
+    (pandas >= 3 gives NaN there, earlier versions 0)."""
+    m2 = ((frame - frame.mean()) ** 2).sum()
+    return frame.skew().mask((m2 < ZERO_TOLERANCE) & (frame.count() >= 3), 0.0)  # < 3 rows: undefined
 
 
 @dataclass(frozen=True)
