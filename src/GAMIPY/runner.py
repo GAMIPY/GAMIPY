@@ -1,3 +1,4 @@
+import random
 import warnings
 import weakref
 from collections import Counter
@@ -48,8 +49,9 @@ class GeneticAlgorithmRunner:
       validation error so far; NaN without validation cells).
     """
 
-    # Children from crossover (2) + the mutated individual (1), added to the
-    # survivors every generation.
+    # Children added to the survivors every generation, at least (selection
+    # methods that keep nearly the whole population, e.g. SteadyState, leave
+    # room for this many).
     OFFSPRING_COUNT = 3
     # Batches of random individuals tried when the configured strategy can't
     # supply enough distinct individuals, before falling back to duplicates.
@@ -344,20 +346,21 @@ class GeneticAlgorithmRunner:
                     f"Selection returned {len(selected)} individual(s); at least 2 "
                     "are needed as crossover parents (increase selection_number)."
                 )
-            child1, child2 = crossover.run(selected[0], selected[1])
-            mutated = mutation.mutate(selected[-1])
-
             # Size the next generation from what select actually returned, not
             # selection_number: SteadyState returns population_size - ss_number
-            # individuals. Survivors are capped so survivors + offspring never
-            # exceed population_size (select returns them sorted, so the cap
-            # drops from the tail, same as SteadyState itself).
+            # individuals. Survivors are capped so there is room for offspring
+            # (select returns them sorted, so the cap drops from the tail, same
+            # as SteadyState itself).
             survivors = selected[:max(0, population_size - self.OFFSPRING_COUNT)]
             # Every individual in a generation is distinct: selection with
             # replacement can pick the same survivor twice, and offspring can
             # equal a parent. First occurrence wins, so the best survivor stays.
             taken: set[tuple[Any, ...]] = set()
-            next_generation = self._unique([*survivors, child1, child2, mutated], taken)
+            next_generation = self._unique(survivors, taken)
+            next_generation += self._offspring(selected, population_size - len(next_generation),
+                                               crossover, mutation, taken)
+            # Random individuals only when the parents can't produce enough
+            # distinct children (e.g. a handful of missing cells).
             fill = population_size - len(next_generation)
             if fill > 0:
                 population = self.initialize_population(pop_size=fill, exclude=taken)
@@ -373,6 +376,22 @@ class GeneticAlgorithmRunner:
         if self.config.result_method == 'elite_mean' and elite:
             return self._elite_mean([individual for _, _, individual in elite])
         return best_validation[1]
+
+    def _offspring(
+        self, parents: list[Individual], count: int, crossover: Any, mutation: Any, taken: set[tuple[Any, ...]],
+    ) -> list[Individual]:
+        """Up to `count` distinct children of `parents`, none in `taken`: each
+        pair of children comes from crossover of two parents drawn at random,
+        and each child is then mutated. Gives up after ``MAX_FILL_ROUNDS``
+        tries per child."""
+        children: list[Individual] = []
+        for _ in range(self.MAX_FILL_ROUNDS * count):
+            if len(children) >= count:
+                break
+            first, second = random.sample(parents, 2)
+            for child in crossover.run(first, second):
+                children += self._unique([mutation.mutate(child)], taken)
+        return children[:count]
 
     def _update_elite(
         self, elite: list[tuple[float, tuple[Any, ...], Individual]], individual: Individual, error: float,

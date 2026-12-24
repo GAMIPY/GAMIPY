@@ -201,6 +201,7 @@ class Fitness:
         full_data_statistics: bool = False,
         standardize: bool = False,
         n_jobs: int | None = 1,
+        row_weight: float = 0.0,
     ) -> None:
         """
         Initializes the Fitness class with a population of individuals and the data for imputation.
@@ -227,6 +228,12 @@ class Fitness:
           differences and correlation-matrix differences, each averaged over columns. Default False.
         - **n_jobs (int | None)**: Threads computing the statistics of the individuals, see
           ``GAMIPY.parallel.thread_count``. The scores don't depend on it. Default 1.
+        - **row_weight (float)**: With ``standardize``, weight of the row term added to the score:
+          the mean squared Mahalanobis distance (divided by the number of numerical columns) of each
+          imputed row's numerical values from the reference means, under the reference correlations.
+          The other terms compare the dataset as a whole; this one checks every imputed row against
+          the observed correlation structure, so a value that fits the rest of its row scores
+          better. Default 0 (no row term).
 
         """
 
@@ -243,6 +250,7 @@ class Fitness:
         self.full_data_statistics = full_data_statistics
         self.standardize = standardize
         self.n_jobs = n_jobs
+        self.row_weight = row_weight
 
     def impute_data(self, individual: Individual) -> pd.DataFrame:
         """
@@ -310,25 +318,30 @@ class Fitness:
         pending = [ind for ind in self.population.population if rescore or not ind.is_evaluated]
         rows = _ImputedRows.build(self.m_data, self.encoder,
                                   encoded_c_data.data if self.full_data_statistics else None)
+        row_target = self._row_target(reference_summary)
         scored: dict[int, float] = {}
         if rows is not None and pending:
-            scored = self._vectorized_scores(rows, reference, reference_summary, pending)
+            scored = self._vectorized_scores(rows, reference, reference_summary, pending, row_target)
         for i, individual in enumerate(pending):
             if i in scored:
                 individual.set_score(scored[i])
                 continue
             m_data = self.encoder.encode(Data(self.impute_data(individual)))
+            row_score = 0.0
+            if row_target is not None:
+                values = m_data.data[row_target['columns']].to_numpy(dtype=float).T[None]
+                row_score = float(self._row_scores(values, row_target)[0])
             if self.full_data_statistics:
                 m_data = Data(pd.concat([encoded_c_data.data, m_data.data], ignore_index=True))
             if reference_summary is not None:
                 score = self._standardized_score(m_data.data, reference_summary)
             else:
                 score = self._calculate_score(m_data, reference)
-            individual.set_score(score)
+            individual.set_score(score + row_score)
 
     def _vectorized_scores(
         self, rows: _ImputedRows, reference: Data, reference_summary: dict[str, Any] | None,
-        individuals: list[Individual],
+        individuals: list[Individual], row_target: dict[str, Any] | None = None,
     ) -> dict[int, float]:
         """Scores of `individuals` computed together in NumPy, by position in
         the list; individuals the vectorized path can't handle are left out."""
@@ -369,6 +382,9 @@ class Fitness:
                 values = self._standardized_scores(moments, target)
             else:
                 values = self._moment_scores(moments, target)
+            if row_target is not None:
+                picked = [columns.index(col) for col in row_target['columns']]
+                values = values + self._row_scores(stacked[:, picked, :], row_target)
             for position, value in zip(np.flatnonzero(complete).tolist(), values.tolist(), strict=True):
                 scores[start + position] = value
         return scores
@@ -439,6 +455,40 @@ class Fitness:
             score += ProcrustesDistance().compute(covariance_m, covariance_c)
 
         return score
+
+    # Smallest eigenvalue of the reference correlation matrix the row term
+    # inverts: pairwise correlations of data with missing values need not be
+    # positive definite, and a negative eigenvalue would make the row term
+    # unbounded below.
+    ROW_EIGEN_FLOOR = 0.01
+
+    def _row_target(self, reference_summary: dict[str, Any] | None) -> dict[str, Any] | None:
+        """What the row term compares the imputed rows with: the numerical
+        columns' reference means, standard deviations and inverted correlation
+        matrix. None when the term is off or has no numerical column to use."""
+        if not self.row_weight or reference_summary is None or self.m_data is None:
+            return None
+        mean, std = reference_summary['mean'], reference_summary['std']
+        columns = [col for col in self.m_data.get_numeric_columns
+                   if np.isfinite(mean.get(col, np.nan)) and np.isfinite(std.get(col, np.nan))]
+        if not columns:
+            return None
+        corr = np.nan_to_num(reference_summary['corr'].reindex(index=columns, columns=columns).to_numpy(dtype=float))
+        np.fill_diagonal(corr, 1.0)
+        eigenvalues, eigenvectors = np.linalg.eigh(corr)
+        precision = (eigenvectors / np.maximum(eigenvalues, self.ROW_EIGEN_FLOOR)) @ eigenvectors.T
+        return {'columns': columns, 'mean': mean[columns].to_numpy(dtype=float),
+                'std': std[columns].to_numpy(dtype=float), 'precision': precision}
+
+    def _row_scores(self, values: npt.NDArray[np.float64], target: dict[str, Any]) -> npt.NDArray[np.float64]:
+        """The weighted row term of each dataset in `values` (datasets x the
+        target's columns x imputed rows). A cell left empty counts as the
+        reference mean."""
+        if values.shape[2] == 0:
+            return np.zeros(len(values))
+        z = np.nan_to_num((values - target['mean'][None, :, None]) / target['std'][None, :, None])
+        squared = np.einsum('kir,ij,kjr->kr', z, target['precision'], z)
+        return np.asarray(self.row_weight * squared.mean(axis=1) / len(target['columns']), dtype=float)
 
     @staticmethod
     def _summary(frame: pd.DataFrame) -> dict[str, Any]:

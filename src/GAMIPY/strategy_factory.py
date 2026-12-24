@@ -87,6 +87,7 @@ class StrategyFactory:
             full_data_statistics=self.config.full_data_statistics,
             standardize=self.config.standardize,
             n_jobs=self.config.n_jobs,
+            row_weight=self.config.row_weight,
             **context,
         )
 

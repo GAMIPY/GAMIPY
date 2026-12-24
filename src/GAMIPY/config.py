@@ -49,6 +49,10 @@ class GAConfig:
       the individual with the lowest validation error) or ``'elite_mean'`` (the average of the
       ``elite_size`` best, mode for categorical cells).
     - **elite_size (int)**: Individuals averaged by ``'elite_mean'`` (default 5).
+    - **row_weight (float)**: Weight of the cells GA's row term (default 1; 0 turns it off): with
+      ``standardize``, every imputed row is also scored by how well it fits the observed means and
+      correlations (see ``GAMIPY.bio.fitness.Fitness``), so a value that fits the rest of its row
+      scores better.
     - **representation (str)**: What an individual is: ``'model'`` (default: per-column linear
       prediction models, see ``GAMIPY.model_search``) or ``'cells'`` (one gene per missing cell).
       The initialization, selection, crossover and fitness-metric options apply to ``'cells'``.
@@ -86,6 +90,7 @@ class GAConfig:
     mutation_scale: float = 0.1
     result_method: str = 'best'
     elite_size: int = 5
+    row_weight: float = 1.0
     representation: str = 'model'
     n_jobs: int | None = None
     random_state: int | None = None

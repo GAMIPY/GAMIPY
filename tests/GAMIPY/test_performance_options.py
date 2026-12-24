@@ -238,13 +238,18 @@ class TestVectorizedFitness(unittest.TestCase):
         encoded_c = fitness.encoder.encode(fitness.c_data)
         reference = fitness.reference if fitness.reference is not None else encoded_c
         summary = fitness._summary(reference.data) if fitness.standardize else None
+        row_target = fitness._row_target(summary)
         scores = []
         for individual in fitness.population.population:
             m_data = fitness.encoder.encode(Data(fitness.impute_data(individual)))
+            row = 0.0
+            if row_target is not None:
+                values = m_data.data[row_target['columns']].to_numpy(dtype=float).T[None]
+                row = float(fitness._row_scores(values, row_target)[0])
             if fitness.full_data_statistics:
                 m_data = Data(pd.concat([encoded_c.data, m_data.data], ignore_index=True))
-            scores.append(fitness._standardized_score(m_data.data, summary) if summary is not None
-                          else fitness._calculate_score(m_data, reference))
+            scores.append(row + (fitness._standardized_score(m_data.data, summary) if summary is not None
+                                 else fitness._calculate_score(m_data, reference)))
         return scores
 
     def fitness_for(self, **options):
@@ -289,6 +294,35 @@ class TestVectorizedFitness(unittest.TestCase):
         fitness = self.fitness_for()
         fitness.encoder = CategoricalEncoder()
         self.assert_matches_pandas(fitness)
+
+
+class TestRowTerm(unittest.TestCase):
+    """The cells GA's row term scores a value that fits its row's observed
+    values (under the observed correlations) better than one that doesn't."""
+
+    def scores(self, row_weight):
+        seeded()
+        rng = np.random.default_rng(0)
+        a = rng.normal(size=80)
+        df = pd.DataFrame({'a': a, 'b': a + rng.normal(scale=0.1, size=80)})
+        df.loc[0, 'a'], df.loc[0, 'b'] = 2.0, np.nan  # b should be close to 2
+        config = GAConfig(population_size=2, validation_fraction=0.0, row_weight=row_weight)
+        runner = GeneticAlgorithmRunner(config, Data(df))
+        population = runner.initialize_population()
+        for individual, value in zip(population.population, (2.0, -2.0), strict=True):
+            individual.genes[0].data = value
+        fitness = runner.factory.fitness(population, runner.m_data, runner.c_data, **runner.fitness_context())
+        fitness.evaluate()
+        return [individual.score for individual in population.population]
+
+    def test_a_value_that_fits_its_row_scores_better(self):
+        fitting, contradicting = self.scores(row_weight=1.0)
+        self.assertLess(fitting, contradicting)
+
+    def test_the_row_term_penalizes_the_contradicting_value_more(self):
+        with_term, without_term = self.scores(row_weight=1.0), self.scores(row_weight=0.0)
+        self.assertGreater(with_term[1] - without_term[1], with_term[0] - without_term[0])
+        self.assertTrue(all(w >= wo for w, wo in zip(with_term, without_term, strict=True)))
 
 
 if __name__ == '__main__':

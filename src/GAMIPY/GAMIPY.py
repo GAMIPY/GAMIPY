@@ -46,7 +46,8 @@ class GAMIPY:
       ``(row, row_m, column, value)`` row per missing cell (default None).
     - **ss_number (int)**: Individuals replaced per generation by ``'steady_state'`` (default 1).
     - **validation_fraction, patience, standardize, full_data_statistics, mutation_type,
-      mutation_scale, result_method, elite_size, representation, n_jobs**: see :class:`~GAMIPY.config.GAConfig`.
+      mutation_scale, result_method, elite_size, row_weight, representation, n_jobs**:
+      see :class:`~GAMIPY.config.GAConfig`.
     - **random_state (int | None)**: Seed of the construction and of ``run()`` (default None: not
       seeded). The same seed gives the same imputation; see :class:`~GAMIPY.config.GAConfig`.
 
@@ -79,6 +80,7 @@ class GAMIPY:
                 mutation_scale: float = 0.1,
                 result_method: str = 'best',
                 elite_size: int = 5,
+                row_weight: float = 1.0,
                 representation: str = 'model',
                 n_jobs: int | None = None,
                 random_state: int | None = None) -> None:
@@ -103,6 +105,7 @@ class GAMIPY:
             mutation_scale=mutation_scale,
             result_method=result_method,
             elite_size=elite_size,
+            row_weight=row_weight,
             representation=representation,
             n_jobs=n_jobs,
             random_state=random_state,
